@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use std::fs;
 use solana_sdk::signer::keypair::{Keypair, read_keypair_file};
 use solana_sdk::signer::Signer;
+use solana_sdk::pubkey::Pubkey;
 use log::{info, warn};
 use crate::wallet::error::WalletError;
 
@@ -83,6 +84,10 @@ impl WalletManager {
 
     pub fn signers(&self) -> Vec<&dyn Signer> {
         self.wallets.iter().map(|k| k as &dyn Signer).collect()
+    }
+
+    pub fn get_keypair(&self, pubkey: &Pubkey) -> Option<&Keypair> {
+        self.wallets.iter().find(|k| k.pubkey() == *pubkey)
     }
 }
 

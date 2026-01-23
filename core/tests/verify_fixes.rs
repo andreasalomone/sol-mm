@@ -22,7 +22,7 @@ async fn test_risk_persistence() {
     }));
 
     // 1. Create Manager A
-    let manager_a = RiskManager::new(config.clone());
+    let manager_a = RiskManager::new(config.clone()).await;
     let mint = Pubkey::new_unique();
 
     // 2. Reserve exposure (5.0 SOL)
@@ -33,7 +33,7 @@ async fn test_risk_persistence() {
     drop(manager_a);
 
     // 4. Create Manager B
-    let manager_b = RiskManager::new(config.clone());
+    let manager_b = RiskManager::new(config.clone()).await;
 
     // 5. Verify exposure persists
     // Try to add 6.0 SOL -> Total 11.0 > 10.0 -> Should fail

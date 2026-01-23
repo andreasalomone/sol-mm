@@ -262,7 +262,7 @@ async fn handle_swap(
 
     // Audit Fix: Initialize Risk Subsystem
     let config_arc = Arc::new(config.clone());
-    let risk_manager = RiskManager::new(config_arc.clone());
+    let risk_manager = RiskManager::new(config_arc.clone()).await;
     let circuit_breaker = CircuitBreaker::new(config.risk.consecutive_failure_limit);
 
     // Audit Fix: Pre-Trade Risk Checks (Atomic)
@@ -276,8 +276,9 @@ async fn handle_swap(
     info!("Risk checks passed and position reserved for {} SOL trade", amount_sol);
 
     // 1. Load Wallets
-    let mut wallet_manager = WalletManager::new();
-    wallet_manager.load_from_directory(&config.wallet.keystore_path).await?;
+    let mut wallet_manager_inst = WalletManager::new();
+    wallet_manager_inst.load_from_directory(&config.wallet.keystore_path).await?;
+    let wallet_manager = Arc::new(wallet_manager_inst);
     let wallets = wallet_manager.get_wallets();
 
     if wallets.is_empty() {
@@ -344,7 +345,8 @@ async fn handle_swap(
     let coordinator = MultiBundleCoordinator::new(
         config.execution.clone(),
         Arc::new(jito_client),
-        reconciler
+        reconciler,
+        wallet_manager.clone()
     );
 
     let current_slot = rpc_client.get_slot().await?;
@@ -404,23 +406,24 @@ async fn handle_bundle_buy(config: AppConfig, mint: String, amount_sol: f64) -> 
     let mint_pubkey = Pubkey::from_str(&mint).map_err(|_| anyhow!("Invalid mint pubkey"))?;
     let rpc_client = SolmmRpcClient::create(&config.rpc);
 
-    let mut wallet_manager = WalletManager::new();
-    wallet_manager.load_from_directory(&config.wallet.keystore_path).await?;
-    let wallets_count = wallet_manager.get_wallets().len();
-
-    if wallets_count == 0 {
-        return Err(anyhow!("No wallets found in {}", config.wallet.keystore_path));
+    let mut wallet_manager_inst = WalletManager::new();
+    wallet_manager_inst.load_from_directory(&config.wallet.keystore_path).await?;
+    // Ensure wallets are loaded before wrapping
+    if wallet_manager_inst.get_wallets().is_empty() {
+         return Err(anyhow!("No wallets found in {}", config.wallet.keystore_path));
     }
+    let wallets_count = wallet_manager_inst.get_wallets().len();
+    let wallet_manager = Arc::new(wallet_manager_inst);
 
     let jito_client = JitoClient::new(config.execution.jito_url.clone());
     let reconciler = ExecutionReconciler::new(ReconciliationStrategy::Rebalance, config.execution.slot_tolerance.0);
-    let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler);
+    let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler, wallet_manager.clone());
     let dex_manager = init_dex_manager(rpc_client.clone());
 
     let trading_service = TradingService::new(
         Arc::new(SignalEngine::new(1.0)),
         Arc::new(coordinator),
-        Arc::new(wallet_manager),
+        wallet_manager.clone(),
         Arc::new(dex_manager),
         rpc_client.clone(),
         10.0,
@@ -447,18 +450,19 @@ async fn handle_automate(config: AppConfig, _dex: String, mint: String, threshol
     let stream_manager = StreamManager::new(Arc::new(ws_client));
     let signal_engine = Arc::new(SignalEngine::new(threshold));
 
-    let mut wallet_manager = WalletManager::new();
-    wallet_manager.load_from_directory(&config.wallet.keystore_path).await?;
+    let mut wallet_manager_inst = WalletManager::new();
+    wallet_manager_inst.load_from_directory(&config.wallet.keystore_path).await?;
+    let wallet_manager = Arc::new(wallet_manager_inst);
 
     let jito_client = JitoClient::new(config.execution.jito_url.clone());
     let reconciler = ExecutionReconciler::new(ReconciliationStrategy::Rebalance, config.execution.slot_tolerance.0);
-    let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler);
+    let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler, wallet_manager.clone());
     let dex_manager = init_dex_manager(rpc_client.clone());
 
     let trading_service = TradingService::new(
         signal_engine.clone(),
         Arc::new(coordinator),
-        Arc::new(wallet_manager),
+        wallet_manager.clone(),
         Arc::new(dex_manager),
         rpc_client.clone(),
         sell_percent,
@@ -491,11 +495,12 @@ async fn calc_token_value_sol(mint: &Pubkey, amount: u64, decimals_opt: Option<u
                 tokens::SOL_DECIMALS
             } else {
                 // Fetch from chain (Rule 1: KISS - no cache for MVP, safe but slower)
+                // Fetch from chain (Rule 1: KISS - no cache for MVP, safe but slower)
                 match client.get_token_supply(mint).await {
                     Ok(ui_amount) => ui_amount.decimals as u32,
                     Err(e) => {
-                        log::warn!("Failed to fetch decimals for {}: {}. Defaulting to 6.", mint, e);
-                        tokens::DEFAULT_TOKEN_DECIMALS
+                        error!("Failed to fetch decimals for {}: {}. CANNOT TRADE safely.", mint, e);
+                        return Err(anyhow!("Critical: Impossible to determine token valuation"));
                     }
                 }
             }

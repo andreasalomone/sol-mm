@@ -25,3 +25,16 @@ pub mod tokens {
     /// SOL/WSOL Decimals
     pub const SOL_DECIMALS: u32 = 9;
 }
+
+pub mod jito {
+    pub const TIT_ACCOUNTS: [&str; 8] = [
+        "96gYZGLnJYVFmbjzopPSU6QiEV5fGqZNyN9nmNhvrZU5",
+        "HFqU5x63VTqvQss8hp11i4wVV8bD44PvwucfZ2bU7gRe",
+        "Cw8CFyM9FkoMi7K7ZvS1FeZLfl2ZQB48nZfF3eaWQjo",
+        "ADaUMid9yfUytqMBgopDjb6u78Q98nUdY8tkskPKWB5S",
+        "DfXygSm4jCyNCybVYYK6DwvWqjKkf8tX74eb50T9g8d",
+        "ADuUkR4ykGytmZ5xYa96EOGwG4hJoWn7a2Fq5r9tWvK",
+        "DttWaMuVvTiduZRnguLF7jNxTgiMBZ1hyAumKUiL2KRL",
+        "3AVi9Tg9Uo68tJfuvoKvqKNWKkC5wPdSSdeBnIzEGordon",
+    ];
+}

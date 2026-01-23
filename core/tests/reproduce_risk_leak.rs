@@ -14,7 +14,7 @@ async fn test_risk_reservation_leaks_on_failure() {
     // Ensure daily loss limit is high enough to not interfere
     config.risk.max_daily_loss_sol = 100.0;
 
-    let risk_manager = RiskManager::new(Arc::new(config));
+    let risk_manager = RiskManager::new(Arc::new(config)).await;
     let mint = Pubkey::new_unique();
 
     // 2. Attempt Trade #1 (Reserves 1.0 SOL)

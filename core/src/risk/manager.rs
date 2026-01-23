@@ -5,8 +5,8 @@ use tokio::sync::RwLock;
 use std::sync::Arc;
 use anyhow::{Result, bail};
 use serde::{Serialize, Deserialize};
-use std::path::Path;
-use std::fs;
+use tokio::fs;
+
 use log::{info, warn};
 
 const STATE_FILE: &str = ".solmm_risk_state.json";
@@ -56,8 +56,8 @@ pub struct RiskManager {
 }
 
 impl RiskManager {
-    pub fn new(config: Arc<AppConfig>) -> Self {
-        let (positions, daily_loss) = Self::load_state().unwrap_or_else(|e| {
+    pub async fn new(config: Arc<AppConfig>) -> Self {
+        let (positions, daily_loss) = Self::load_state().await.unwrap_or_else(|e| {
             warn!("Failed to load risk state (starting fresh): {}", e);
             (HashMap::new(), 0.0)
         });
@@ -69,12 +69,13 @@ impl RiskManager {
         }
     }
 
-    fn load_state() -> Result<(HashMap<Pubkey, Position>, f64)> {
-        if !Path::new(STATE_FILE).exists() {
-            return Ok((HashMap::new(), 0.0));
+    async fn load_state() -> Result<(HashMap<Pubkey, Position>, f64)> {
+        match fs::try_exists(STATE_FILE).await {
+            Ok(true) => {},
+            _ => return Ok((HashMap::new(), 0.0)),
         }
 
-        let data = fs::read_to_string(STATE_FILE)?;
+        let data = fs::read_to_string(STATE_FILE).await?;
         let snapshot: RiskStateSnapshot = serde_json::from_str(&data)?;
 
         let positions_map: HashMap<Pubkey, Position> = snapshot.positions
@@ -96,13 +97,13 @@ impl RiskManager {
             daily_loss_sol: *loss_guard,
         };
 
-        // Release locks before IO to minimize contention (though this is simple file IO)
+        // Release locks before IO to minimize contention
         drop(positions_guard);
         drop(loss_guard);
 
         if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
             // Atomic write ideally, but simple write is okay for MVP
-            if let Err(e) = fs::write(STATE_FILE, json) {
+            if let Err(e) = fs::write(STATE_FILE, json).await {
                 warn!("Failed to persist risk state: {}", e);
             }
         }

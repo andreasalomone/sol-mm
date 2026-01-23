@@ -29,6 +29,7 @@ spl-associated-token-account = "2.3"
 
 solana-account-decoder = "1.18"
 futures = "0.3"
+rand = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
