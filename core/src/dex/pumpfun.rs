@@ -88,15 +88,7 @@ impl DexAdapter for PumpFunAdapter {
 
         let state = match *state_guard {
             Some(s) => s,
-            None => {
-                // Fallback / Mock logic
-                let amount_out = (params.amount_in as f64 * 0.9) as u64;
-                return Ok(SwapSimulation {
-                    expected_output: amount_out,
-                    price_impact_bps: 1000,
-                    fee: 5000, // Dummy fee
-                });
-            }
+            None => return Err(DexError::SimulationFailed("PumpFun Pool state not available. Call update_state() first.".into()).into()),
         };
 
         // Bonding constant product logic

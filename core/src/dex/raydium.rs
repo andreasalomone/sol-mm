@@ -98,15 +98,7 @@ impl DexAdapter for RaydiumAdapter {
 
         let reserves = match *guard {
             Some(r) => r,
-            None => {
-                 // Fallback Mock
-                let amount_out = (params.amount_in as f64 * 0.98) as u64;
-                return Ok(SwapSimulation {
-                    expected_output: amount_out,
-                    price_impact_bps: 200, // 2%
-                    fee: params.amount_in / 400, // 0.25%
-                });
-            }
+            None => return Err(DexError::SimulationFailed("Raydium reserves not available".into()).into()),
         };
 
         if reserves.base_reserve == 0 || reserves.quote_reserve == 0 {
