@@ -68,7 +68,8 @@ impl DexAdapter for PumpFunAdapter {
 
     async fn build_swap_instruction(&self, params: &SwapParams) -> Result<Instruction> {
          let program_id = self.program_id();
-         let accounts = self.get_swap_accounts(params)?;
+         let accounts_tv = self.get_swap_accounts(params)?;
+         let accounts = accounts_tv.to_vec();
 
          // Mock Instruction Data (Buy/Sell discriminator + amount)
          // In prod, use borsh or specific layout
@@ -136,14 +137,13 @@ impl DexAdapter for PumpFunAdapter {
         })
     }
 
-    fn get_swap_accounts(&self, params: &SwapParams) -> Result<Vec<AccountMeta>> {
-        Ok(vec![
-            AccountMeta::new(params.user, true),
-            AccountMeta::new(params.input_mint, false), // or bonding curve account
-            AccountMeta::new(params.output_mint, false), // or bonding curve account
-             // Real implementation needs specific bonding curve addresses derived from mint
-            AccountMeta::new_readonly(system_program::id(), false),
-        ])
+    fn get_swap_accounts(&self, params: &SwapParams) -> Result<tinyvec::TinyVec<[AccountMeta; 8]>> {
+        let mut accounts = tinyvec::TinyVec::new();
+        accounts.push(AccountMeta::new(params.user, true));
+        accounts.push(AccountMeta::new(params.input_mint, false));
+        accounts.push(AccountMeta::new(params.output_mint, false));
+        accounts.push(AccountMeta::new_readonly(system_program::id(), false));
+        Ok(accounts)
     }
 }
 

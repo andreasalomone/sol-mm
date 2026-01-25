@@ -79,7 +79,8 @@ impl DexAdapter for RaydiumAdapter {
 
     async fn build_swap_instruction(&self, params: &SwapParams) -> Result<Instruction> {
         let program_id = self.program_id();
-        let accounts = self.get_swap_accounts(params)?;
+        let accounts_tv = self.get_swap_accounts(params)?;
+        let accounts = accounts_tv.to_vec();
 
         // Mock Instruction (Swap base)
         let mut data = vec![11u8]; // instruction index for swapBaseIn (example)
@@ -138,14 +139,14 @@ impl DexAdapter for RaydiumAdapter {
         })
     }
 
-    fn get_swap_accounts(&self, params: &SwapParams) -> Result<Vec<AccountMeta>> {
-        Ok(vec![
-            AccountMeta::new(params.user, true),
-            AccountMeta::new(params.input_mint, false),
-            AccountMeta::new(params.output_mint, false),
-             // Real implementation adds: amm, authority, open_orders, target_orders, vaults, program_ids...
-            AccountMeta::new_readonly(system_program::id(), false),
-        ])
+    fn get_swap_accounts(&self, params: &SwapParams) -> Result<tinyvec::TinyVec<[AccountMeta; 8]>> {
+        let mut accounts = tinyvec::TinyVec::new();
+        accounts.push(AccountMeta::new(params.user, true));
+        accounts.push(AccountMeta::new(params.input_mint, false));
+        accounts.push(AccountMeta::new(params.output_mint, false));
+        // Real implementation adds: amm, authority, open_orders, target_orders, vaults, program_ids...
+        accounts.push(AccountMeta::new_readonly(system_program::id(), false));
+        Ok(accounts)
     }
 }
 

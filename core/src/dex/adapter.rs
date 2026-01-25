@@ -27,6 +27,6 @@ pub trait DexAdapter: Send + Sync {
     /// Parses pool state from account data
     fn parse_pool_state(&self, data: &[u8]) -> Result<PoolState>;
 
-    /// Returns minimum accounts needed for swap
-    fn get_swap_accounts(&self, params: &SwapParams) -> Result<Vec<AccountMeta>>;
+    /// Returns minimum accounts needed for swap (Optimized: Stack-based)
+    fn get_swap_accounts(&self, params: &SwapParams) -> Result<tinyvec::TinyVec<[AccountMeta; 8]>>;
 }

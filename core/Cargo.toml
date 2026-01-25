@@ -30,6 +30,7 @@ spl-associated-token-account = "2.3"
 solana-account-decoder = "1.18"
 futures = "0.3"
 rand = { workspace = true }
+tinyvec = { version = "1.6", features = ["alloc", "rustc_1_55"] }
 
 [dev-dependencies]
 tempfile = { workspace = true }
