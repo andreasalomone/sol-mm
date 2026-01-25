@@ -1,13 +1,13 @@
 use solana_sdk::pubkey::Pubkey;
 use crate::config::AppConfig;
 use std::collections::HashMap;
-use tokio::sync::RwLock;
+use tokio::sync::{RwLock, mpsc};
 use std::sync::Arc;
 use anyhow::{Result, bail};
 use serde::{Serialize, Deserialize};
 use tokio::fs;
 
-use log::{info, warn};
+use log::{info, warn, error};
 
 const STATE_FILE: &str = ".solmm_risk_state.json";
 
@@ -40,7 +40,7 @@ pub struct Position {
     pub value_sol: f64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct RiskStateSnapshot {
     positions: Vec<Position>,
     daily_loss_sol: f64,
@@ -49,10 +49,12 @@ struct RiskStateSnapshot {
 #[derive(Debug)]
 pub struct RiskManager {
     config: Arc<AppConfig>,
-    // Track current exposure per token
+    // Track current exposure per token - Hot Path Memory
     positions: RwLock<HashMap<Pubkey, Position>>,
-    // Track daily loss
+    // Track daily loss - Hot Path Memory
     daily_loss_sol: RwLock<f64>,
+    // Persist channel
+    persistence_tx: mpsc::UnboundedSender<RiskStateSnapshot>,
 }
 
 impl RiskManager {
@@ -62,10 +64,40 @@ impl RiskManager {
             (HashMap::new(), 0.0)
         });
 
+        let (tx, mut rx) = mpsc::unbounded_channel::<RiskStateSnapshot>();
+
+        // Spawn Background Persistence Task
+        tokio::spawn(async move {
+            info!("Risk Persistence Service Started");
+            while let Some(snapshot) = rx.recv().await {
+                // Optimization: Maybe debounce here? For now, simple write.
+                // We use a temp file + rename for substantial atomicity
+                let temp_file = format!("{}.tmp", STATE_FILE);
+
+                let json = match serde_json::to_string_pretty(&snapshot) {
+                    Ok(j) => j,
+                    Err(e) => {
+                        error!("Failed to serialize risk state: {}", e);
+                        continue;
+                    }
+                };
+
+                if let Err(e) = fs::write(&temp_file, &json).await {
+                     error!("Failed to write temp risk file: {}", e);
+                     continue;
+                }
+
+                if let Err(e) = fs::rename(&temp_file, STATE_FILE).await {
+                    error!("Failed to rename/commit risk file: {}", e);
+                }
+            }
+        });
+
         Self {
             config,
             positions: RwLock::new(positions),
             daily_loss_sol: RwLock::new(daily_loss),
+            persistence_tx: tx,
         }
     }
 
@@ -87,8 +119,9 @@ impl RiskManager {
         Ok((positions_map, snapshot.daily_loss_sol))
     }
 
-    async fn save_state(&self) {
-        // Snapshot logic
+    async fn dispatch_persistence(&self) {
+        // Capture snapshot from memory
+        // NOTE: We need to acquire read locks. This is fast (ns) but we must do it carefully.
         let positions_guard = self.positions.read().await;
         let loss_guard = self.daily_loss_sol.read().await;
 
@@ -97,21 +130,14 @@ impl RiskManager {
             daily_loss_sol: *loss_guard,
         };
 
-        // Release locks before IO to minimize contention
-        drop(positions_guard);
-        drop(loss_guard);
-
-        if let Ok(json) = serde_json::to_string_pretty(&snapshot) {
-            // Atomic write ideally, but simple write is okay for MVP
-            if let Err(e) = fs::write(STATE_FILE, json).await {
-                warn!("Failed to persist risk state: {}", e);
-            }
+        // Send to background
+        if let Err(e) = self.persistence_tx.send(snapshot) {
+            error!("CRITICAL: Risk Persistence Channel Closed! State not saved: {}", e);
         }
     }
 
     /// Check if a trade is allowed based on risk limits
     pub async fn check_trade_risk(&self, mint: Pubkey, amount_sol: f64) -> Result<()> {
-        // 1. Check Max Position Size
         let positions = self.positions.read().await;
         if let Some(pos) = positions.get(&mint) {
              if pos.value_sol + amount_sol > self.config.risk.max_position_size_sol {
@@ -121,7 +147,6 @@ impl RiskManager {
              bail!("Risk Rejection: Initial position size limit exceeded for {}", mint);
         }
 
-        // 2. Check Daily Loss Limit
         let loss = *self.daily_loss_sol.read().await;
         if loss > self.config.risk.max_daily_loss_sol {
             bail!("Risk Rejection: Daily loss limit exceeded ({:.2} SOL)", loss);
@@ -130,12 +155,12 @@ impl RiskManager {
         Ok(())
     }
 
-    /// Atomically checks risk limits and reserves capacity if valid.
-    /// This prevents TOCTOU (Time-of-Check-To-Time-of-Use) race conditions.
+    /// Atomically checks risk limits and reserves capacity.
+    /// Non-Blocking I/O now!
     pub async fn check_and_reserve(&self, mint: Pubkey, amount_sol: f64, amount_tokens: u64) -> Result<()> {
         let mut positions = self.positions.write().await;
 
-        // 1. Check Daily Loss (Read-only check on separate lock, but acceptable for MVP as loss is monotonic)
+        // 1. Check Daily Loss
         let loss = *self.daily_loss_sol.read().await;
         if loss > self.config.risk.max_daily_loss_sol {
             bail!("Risk Rejection: Daily loss limit exceeded ({:.2} SOL)", loss);
@@ -143,7 +168,6 @@ impl RiskManager {
 
         // 2. Check & Update Position
         let current_exposure = positions.get(&mint).map(|p| p.value_sol).unwrap_or(0.0);
-
         if current_exposure + amount_sol > self.config.risk.max_position_size_sol {
              bail!("Risk Rejection: Position size limit exceeded for {}", mint);
         }
@@ -156,22 +180,11 @@ impl RiskManager {
             })
             .or_insert(Position { mint, amount: amount_tokens, value_sol: amount_sol });
 
-        // Drop write lock before saving to avoid holding it during IO?
-        // Actually save_state takes read locks. We have write lock here.
-        // We CANNOT call save_state() while holding write lock if save_state takes read lock -> DEADLOCK.
-        // We must serialize data we HAVE here or duplicate logic?
-        // Or better: manual save using the data we have?
-        // Or implement a save_internal that takes the data.
-
-        // Simpler: Just spawn a separate task to save? No, race conditions on file.
-        // Safe approach: Downgrade lock or just allow save_state to re-acquire read lock?
-        // Rust RwLock doesn't allow re-entrancy usually.
-        // WE MUST RELEASE LOCK before saving.
+        // Release lock ASAP
         drop(positions);
 
-        // This introduces a tiny window where state is in memory but not on disk.
-        // Acceptable for MVP.
-        self.save_state().await;
+        // Async Persist
+        self.dispatch_persistence().await;
 
         Ok(())
     }
@@ -187,33 +200,28 @@ impl RiskManager {
             .or_insert(Position { mint, amount, value_sol });
 
         drop(positions);
-        self.save_state().await;
+        self.dispatch_persistence().await;
     }
 
     pub async fn record_loss(&self, loss_sol: f64) {
         let mut daily = self.daily_loss_sol.write().await;
         *daily += loss_sol;
         drop(daily);
-        self.save_state().await;
+        self.dispatch_persistence().await;
     }
 
-    /// Reverses a check_and_reserve operation.
-    /// Used when a transaction fails to submit (e.g. RPC/Jito error).
+
     pub async fn rollback(&self, mint: Pubkey, amount_sol: f64, amount_tokens: u64) {
         let mut positions = self.positions.write().await;
 
         positions
             .entry(mint)
             .and_modify(|pos| {
-                // Defensive saturating sub to prevent panics, though logic should guarantee valid state
                 pos.amount = pos.amount.saturating_sub(amount_tokens);
                 pos.value_sol = (pos.value_sol - amount_sol).max(0.0);
             });
 
         drop(positions);
-        self.save_state().await;
-
-        // Note: daily_loss is NOT rolled back because reservation doesn't increase it.
-        // Only realized losses (from record_loss) affect it.
+        self.dispatch_persistence().await;
     }
 }

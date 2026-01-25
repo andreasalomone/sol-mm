@@ -31,6 +31,10 @@ solana-account-decoder = "1.18"
 futures = "0.3"
 rand = { workspace = true }
 tinyvec = { version = "1.6", features = ["alloc", "rustc_1_55"] }
+yellowstone-grpc-proto = { workspace = true }
+tonic = { workspace = true }
+prost = { workspace = true }
+tokio-stream = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

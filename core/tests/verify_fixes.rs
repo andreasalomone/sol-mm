@@ -31,6 +31,8 @@ async fn test_risk_persistence() {
 
     // 3. Drop A (simulating app exit/restart)
     drop(manager_a);
+    // Wait for async persistence to flush to disk
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
 
     // 4. Create Manager B
     let manager_b = RiskManager::new(config.clone()).await;

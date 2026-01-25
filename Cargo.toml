@@ -1,4 +1,5 @@
 [workspace]
+resolver = "3"
 members = [
     "core",
     "cli"
@@ -23,6 +24,11 @@ rand = "0.8"
 tempfile = "3.8"
 reqwest = { version = "0.11", features = ["json", "rustls-tls"] }
 async-trait = "0.1"
+yellowstone-grpc-proto = "1.8"
+tonic = { version = "0.9", features = ["tls", "transport"] }
+prost = "0.12"
+futures = "0.3"
+tokio-stream = "0.1"
 
 [profile.release]
 lto = true

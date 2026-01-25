@@ -76,14 +76,8 @@ impl MultiBundleCoordinator {
                                          warn!("Coordinator: Bundle {} escalation skipped. Desired tip: {}, Current: {}. Transaction reconstruction required.", idx, escalated_tip, current_tip);
                                          // In a full fix, we would call a `TransactionBuilder` here if we had the original intents.
                                      }
-                                }
-                            }
-                        },
-                        Err(_) => warn!("Failed to deserialize packet for inspection"),
-                     }
-                }
             }
-
+        }
             // Clone needed for thread move
             let client = self.jito_client.clone();
             let spacing = self.config.bundle_spacing_ms;

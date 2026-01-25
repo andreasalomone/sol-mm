@@ -5,6 +5,9 @@ use std::sync::Arc;
 
 #[tokio::test]
 async fn test_risk_reservation_leaks_on_failure() {
+    // 0. Cleanup previous state to ensure clean environment
+    let _ = tokio::fs::remove_file(".solmm_risk_state.json").await;
+
     // 1. Setup Risk Manager with tight limits
     // We load defaults which give us a base valid config
     let mut config = AppConfig::load().expect("Failed to load default config");
