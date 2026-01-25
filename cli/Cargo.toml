@@ -14,4 +14,4 @@ dotenv = "0.15"
 solana-sdk = { workspace = true }
 solana-client = { workspace = true }
 futures = "0.3"
-bytemuck = { version = "1.14" }
+bytemuck = { version = "1.13" }

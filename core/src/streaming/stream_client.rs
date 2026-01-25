@@ -46,7 +46,8 @@ impl WsStreamClient {
 impl StreamClient for WsStreamClient {
     async fn subscribe_account(&self, pubkey: Pubkey) -> Result<tokio::sync::mpsc::Receiver<AccountUpdate>> {
         let client = self.client.clone();
-        let (tx, rx) = tokio::sync::mpsc::channel(100);
+        // Audit Fix: Increased buffer to 10,000 to handle high-volatility events
+        let (tx, rx) = tokio::sync::mpsc::channel(10000);
 
         let config = Some(RpcAccountInfoConfig {
             encoding: Some(UiAccountEncoding::Base64),
@@ -118,7 +119,8 @@ impl GeyserStreamClient {
 #[async_trait]
 impl StreamClient for GeyserStreamClient {
     async fn subscribe_account(&self, pubkey: Pubkey) -> Result<tokio::sync::mpsc::Receiver<AccountUpdate>> {
-        let (tx, rx) = tokio::sync::mpsc::channel(1000);
+        // Audit Fix: Increased Geyser buffer to 10,000
+        let (tx, rx) = tokio::sync::mpsc::channel(10000);
         let endpoint = self.endpoint.clone();
         let x_token = self.x_token.clone();
 

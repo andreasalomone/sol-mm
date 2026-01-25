@@ -30,6 +30,10 @@ pub struct RiskConfig {
     pub max_daily_loss_sol: f64,
     /// Number of consecutive failures before tripping circuit breaker
     pub consecutive_failure_limit: usize,
+    /// Max position size in USD (for Inventory Check)
+    pub max_position_usd: f64,
+    /// Max allowable divergence from Oracle price in BPS
+    pub oracle_tolerance_bps: u32,
 }
 
 #[derive(Debug, Deserialize, Clone)]
@@ -84,6 +88,9 @@ impl AppConfig {
             .set_default("risk.max_position_size_sol", 10.0)?
             .set_default("risk.max_daily_loss_sol", 5.0)?
             .set_default("risk.consecutive_failure_limit", 5)?
+            .set_default("risk.max_position_usd", 1000.0)? // $1000 safe default
+            .set_default("risk.oracle_tolerance_bps", 200)? // 2%
+
 
 
             // 2. Local config file "solmm.toml"

@@ -19,8 +19,8 @@ use crate::dex::{
 pub enum DexType {
     Raydium,
     Pumpfun,
-    // Orca, // Future
-    // Jupiter, // Future
+    Phoenix,
+    Orca,
 }
 
 pub struct DexManager {

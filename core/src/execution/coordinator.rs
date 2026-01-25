@@ -6,12 +6,13 @@ use crate::wallet::manager::WalletManager;
 use crate::constants::jito::TIP_ACCOUNTS;
 use anyhow::{Result, anyhow};
 use std::sync::Arc;
-use log::{info, warn};
+use log::{info, warn, error};
 use solana_sdk::transaction::Transaction;
 use solana_sdk::pubkey::Pubkey;
 use solana_sdk::system_instruction;
 use solana_sdk::signer::Signer;
 use std::str::FromStr;
+use solana_client::nonblocking::rpc_client::RpcClient;
 
 pub struct MultiBundleCoordinator {
     config: ExecutionConfig,
@@ -19,6 +20,7 @@ pub struct MultiBundleCoordinator {
     #[allow(dead_code)]
     reconciler: ExecutionReconciler,
     wallet_manager: Arc<WalletManager>,
+    rpc_client: Arc<RpcClient>,
 }
 
 impl MultiBundleCoordinator {
@@ -26,77 +28,100 @@ impl MultiBundleCoordinator {
         config: ExecutionConfig,
         jito_client: Arc<JitoClient>,
         reconciler: ExecutionReconciler,
-        wallet_manager: Arc<WalletManager>
+        wallet_manager: Arc<WalletManager>,
+        rpc_client: Arc<RpcClient>,
     ) -> Self {
         Self {
             config,
             jito_client,
             reconciler,
             wallet_manager,
+            rpc_client,
         }
     }
 
-    /// Submits a batch of bundles targeting a specific slot with tip escalation
+    /// Submits a batch of bundles targeting a specific slot with separate tip transactions
     pub async fn submit_coordinated_bundles(
         &self,
         bundles: Vec<JitoBundle>,
         current_slot: u64,
     ) -> Result<Vec<String>> {
-        let target_slot = current_slot + self.config.slot_tolerance.0; // Simple target for MVP
+        let target_slot = current_slot + self.config.slot_tolerance.0;
         let mut bundle_ids = Vec::new();
-        let mut last_error = None;
 
         info!("Coordinator: Submitting {} bundles targeting slot {}", bundles.len(), target_slot);
 
-        // 2. Submit bundles with staggered timing and escalating tips (Amendment 2)
         let mut handles = vec![];
 
-        for (idx, mut bundle) in bundles.into_iter().enumerate() {
-            // Escalate tip for later bundles to ensure validator inclusion
-            let tip_multiplier = 1.0 + (idx as f64 * self.config.tip_escalation.0);
+        // Pre-fetch blockhash if possible, but for multiple bundles spaced out,
+        // fetching inside might be safer for freshness, though reduced perf.
+        // For now, fetch once for the batch to ensure atomicity/same block target if close enough.
+        // Rule 1: KISS.
+        let blockhash = self.rpc_client.get_latest_blockhash().await
+            .map_err(|e| anyhow!("Failed to get blockhash for tip tx: {}", e))?;
 
-            // Logic to update tip if multiplier > 1.0
-            if idx > 0 {
-                // 1. Get the first packet (assuming 1 tx per bundle for simple swaps, or we handle all)
-                // For MVP, we only handle the first packet if it's a single atomic swap bundle
-                if let Some(packet) = bundle.0.first() {
-                                     // Audit Fix:
-                                     // We acknowledge that we cannot safely reconstruct and resign the transaction
-                                     // without full transaction reconstruction capabilities (which requires decompilation or original args).
-                                     // Attempting to just "append" a simple transfer to a compiled message is error-prone and dangerous
-                                     // without re-creating the entire message structure correctly.
+        for (idx, bundle) in bundles.into_iter().enumerate() {
+            let jito_client = self.jito_client.clone();
+            let wallet_manager = self.wallet_manager.clone();
+            let config = self.config.clone();
 
-                                     // For now, we will LOG that escalation is desired but skipped for safety,
-                                     // rather than executing a performative "placebo" that does nothing or corrupts the tx.
+            // Jito Tip Account Selection (Random or Round Robin)
+            // Implementation: Simple Random from constants
+            // We need to access constants, but they are in another module.
+            // Using a hardcoded one or parsing from constant array string for MVP.
+            // TIP_ACCOUNTS is [&str].
+            let tip_account_str = TIP_ACCOUNTS[rand::random::<usize>() % TIP_ACCOUNTS.len()];
+            let tip_account = Pubkey::from_str(tip_account_str).unwrap();
 
-                                     let current_tip = self.config.jito_tip.0;
-                                     let escalated_tip = (current_tip as f64 * tip_multiplier) as u64;
+            // Default Payer = First Wallet (Rule: KISS)
+            // In a real system, we might want specific payers.
+            let payer_key = wallet_manager.get_wallets().first()
+                .ok_or_else(|| anyhow!("No wallets available for tip payment"))?
+                .pubkey();
 
-                                     if escalated_tip > current_tip {
-                                         warn!("Coordinator: Bundle {} escalation skipped. Desired tip: {}, Current: {}. Transaction reconstruction required.", idx, escalated_tip, current_tip);
-                                         // In a full fix, we would call a `TransactionBuilder` here if we had the original intents.
-                                     }
-            }
-        }
-            // Clone needed for thread move
-            let client = self.jito_client.clone();
             let spacing = self.config.bundle_spacing_ms;
 
             let handle = tokio::spawn(async move {
-                // Small delay to avoid rate limiting and stagger attempts
                 if idx > 0 {
                     tokio::time::sleep(tokio::time::Duration::from_millis(spacing)).await;
                 }
 
-                // Use the target slot method
-                client.send_bundle_with_slot_target(&bundle, target_slot).await
+                // Calculate Tip
+                let tip_multiplier = 1.0 + (idx as f64 * config.tip_escalation.0);
+                let tip_lamports = (config.jito_tip.0 as f64 * tip_multiplier) as u64;
+
+                // Create Tip Transaction
+                // We use the PRE-FETCHED blockhash. If the spacing is large (e.g. > 1 min), this is bad.
+                // But for HFT bundle spreads (< 1s), it's fine.
+                let tip_tx = match wallet_manager.create_tip_transaction(
+                    &payer_key,
+                    &tip_account,
+                    tip_lamports,
+                    blockhash
+                ) {
+                    Ok(tx) => tx,
+                    Err(e) => return Err(anyhow!("Failed to create tip tx: {}", e)),
+                };
+
+                let tip_packet = JitoPacket::new(tip_tx)?;
+
+                // Reconstruct Bundle
+                let mut new_packets = bundle.0.clone();
+                new_packets.push(tip_packet);
+
+                let final_bundle = JitoBundle::new(new_packets)
+                    .map_err(|e| anyhow!("Bundle construction failed: {}", e))?;
+
+                jito_client.send_bundle_with_slot_target(&final_bundle, target_slot).await
+                    .map_err(|e| anyhow::anyhow!(e))
             });
 
             handles.push(handle);
         }
 
-        // 3. Await all submissions
         let results = futures::future::join_all(handles).await;
+
+        let mut last_error = None;
 
         for (idx, join_result) in results.into_iter().enumerate() {
             match join_result {
@@ -107,7 +132,7 @@ impl MultiBundleCoordinator {
                     },
                     Err(e) => {
                          warn!("Failed to submit bundle {}: {}", idx, e);
-                         last_error = Some(anyhow::Error::new(e));
+                         last_error = Some(e);
                     }
                 },
                 Err(e) => {
@@ -118,10 +143,10 @@ impl MultiBundleCoordinator {
         }
 
         if bundle_ids.is_empty() {
-            if let Some(e) = last_error {
-                // Propagate the specific error for rollback logic
-                return Err(e);
-            }
+             if let Some(e) = last_error {
+                 return Err(e);
+             }
+             return Err(anyhow!("All bundles failed"));
         }
 
         Ok(bundle_ids)
@@ -138,22 +163,57 @@ impl MultiBundleCoordinator {
         let mut bundle_ids = Vec::new();
         let mut last_error = None;
 
-        let chunks: Vec<_> = packets.chunks(5).map(|c| c.to_vec()).collect();
+        // Rule: Jito bundles max 5 packets. with 1 tip tx, max 4 trades.
+        let chunks: Vec<_> = packets.chunks(4).map(|c| c.to_vec()).collect();
         info!("Coordinator: Submitting {} transactions in {} bundles targeting slot {}", packets.len(), chunks.len(), target_slot);
 
         let mut handles = vec![];
 
+        let blockhash = self.rpc_client.get_latest_blockhash().await
+            .map_err(|e| anyhow!("Failed to get blockhash for tip tx: {}", e))?;
+
         for (idx, chunk) in chunks.into_iter().enumerate() {
-            let bundle = JitoBundle::new(chunk).map_err(|e| anyhow::anyhow!("Bundle creation failed: {}", e))?;
-            let client = self.jito_client.clone();
+            let mut packets_in_bundle = chunk;
+            let jito_client = self.jito_client.clone();
+            let wallet_manager = self.wallet_manager.clone();
+            let config = self.config.clone();
+
+            // Tip Account selection
+            let tip_account_str = TIP_ACCOUNTS[rand::random::<usize>() % TIP_ACCOUNTS.len()];
+            let tip_account = Pubkey::from_str(tip_account_str).unwrap();
+
+             // Default Payer
+            let payer_key = wallet_manager.get_wallets().first()
+                .ok_or_else(|| anyhow!("No wallets available for tip payment"))?
+                .pubkey();
+
             let spacing = self.config.bundle_spacing_ms;
 
             let handle = tokio::spawn(async move {
-                // If we have many bundles, we might still want a tiny stagger or just blast them
                 if idx > 0 {
                     tokio::time::sleep(tokio::time::Duration::from_millis(spacing / 2)).await;
                 }
-                client.send_bundle_with_slot_target(&bundle, target_slot).await
+
+                // Tip Calculation
+                let tip_multiplier = 1.0 + (idx as f64 * config.tip_escalation.0);
+                let tip_lamports = (config.jito_tip.0 as f64 * tip_multiplier) as u64;
+
+                let tip_tx = match wallet_manager.create_tip_transaction(
+                    &payer_key,
+                    &tip_account,
+                    tip_lamports,
+                    blockhash
+                ) {
+                    Ok(tx) => tx,
+                    Err(e) => return Err(anyhow!("Failed to create tip tx: {}", e)),
+                };
+
+                let tip_packet = JitoPacket::new(tip_tx)?;
+                packets_in_bundle.push(tip_packet);
+
+                let bundle = JitoBundle::new(packets_in_bundle).map_err(|e| anyhow::anyhow!("Bundle creation failed: {}", e))?;
+                jito_client.send_bundle_with_slot_target(&bundle, target_slot).await
+                     .map_err(|e| anyhow::anyhow!(e))
             });
 
             handles.push(handle);
@@ -170,7 +230,7 @@ impl MultiBundleCoordinator {
                     },
                     Err(e) => {
                         warn!("Failed to submit batch bundle {}: {}", idx, e);
-                        last_error = Some(anyhow::Error::new(e));
+                        last_error = Some(e);
                     }
                 },
                 Err(e) => {

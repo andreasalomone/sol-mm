@@ -6,6 +6,9 @@ use solana_sdk::signer::Signer;
 use solana_sdk::pubkey::Pubkey;
 use log::{info, warn};
 use crate::wallet::error::WalletError;
+use solana_sdk::transaction::Transaction;
+use solana_sdk::system_instruction;
+use solana_sdk::hash::Hash;
 
 pub struct WalletManager {
     wallets: Vec<Keypair>,
@@ -88,6 +91,28 @@ impl WalletManager {
 
     pub fn get_keypair(&self, pubkey: &Pubkey) -> Option<&Keypair> {
         self.wallets.iter().find(|k| k.pubkey() == *pubkey)
+    }
+
+    /// Creates a signed transfer transaction for Jito tips
+    pub fn create_tip_transaction(
+        &self,
+        payer: &Pubkey,
+        tip_account: &Pubkey,
+        lamports: u64,
+        recent_blockhash: Hash
+    ) -> Result<Transaction, WalletError> {
+        let keypair = self.get_keypair(payer)
+            .ok_or_else(|| WalletError::KeypairNotFound(payer.to_string()))?;
+
+        let instruction = system_instruction::transfer(payer, tip_account, lamports);
+        let tx = Transaction::new_signed_with_payer(
+            &[instruction],
+            Some(payer),
+            &[keypair],
+            recent_blockhash,
+        );
+
+        Ok(tx)
     }
 }
 

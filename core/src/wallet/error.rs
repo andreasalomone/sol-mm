@@ -13,4 +13,7 @@ pub enum WalletError {
 
     #[error("No wallets found in directory: {0}")]
     NoWalletsFound(String),
+
+    #[error("Keypair not found for public key: {0}")]
+    KeypairNotFound(String),
 }

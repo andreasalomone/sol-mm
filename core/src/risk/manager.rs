@@ -6,6 +6,9 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use serde::{Serialize, Deserialize};
 use tokio::fs;
+use crate::risk::checks::PreTradeChecks;
+use crate::wallet::manager::WalletManager;
+use solana_client::nonblocking::rpc_client::RpcClient;
 
 use log::{info, warn, error};
 
@@ -55,10 +58,15 @@ pub struct RiskManager {
     daily_loss_sol: RwLock<f64>,
     // Persist channel
     persistence_tx: mpsc::UnboundedSender<RiskStateSnapshot>,
+    pre_trade: PreTradeChecks,
 }
 
 impl RiskManager {
-    pub async fn new(config: Arc<AppConfig>) -> Self {
+    pub async fn new(
+        config: Arc<AppConfig>,
+        rpc_client: Arc<RpcClient>,
+        wallet_manager: Arc<WalletManager>
+    ) -> Self {
         let (positions, daily_loss) = Self::load_state().await.unwrap_or_else(|e| {
             warn!("Failed to load risk state (starting fresh): {}", e);
             (HashMap::new(), 0.0)
@@ -94,10 +102,11 @@ impl RiskManager {
         });
 
         Self {
-            config,
+            config: config.clone(),
             positions: RwLock::new(positions),
             daily_loss_sol: RwLock::new(daily_loss),
             persistence_tx: tx,
+            pre_trade: PreTradeChecks::new(rpc_client, wallet_manager, config.risk.clone()),
         }
     }
 
@@ -223,5 +232,15 @@ impl RiskManager {
 
         drop(positions);
         self.dispatch_persistence().await;
+    }
+
+    /// Checks if a trade is safe relative to Oracle prices
+    pub async fn check_oracle(&self, quote_price: f64, oracle_feed: &Pubkey) -> Result<()> {
+        self.pre_trade.check_oracle_divergence(quote_price, oracle_feed).await
+    }
+
+    /// Checks if a trade violates inventory limits
+    pub async fn check_inventory(&self, mint: &Pubkey, amount_usd: f64) -> Result<()> {
+        self.pre_trade.check_inventory_exposure(mint, amount_usd).await
     }
 }

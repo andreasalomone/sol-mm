@@ -9,6 +9,9 @@ use solana_sdk::signer::Signer;
 use solmm_core::config::AppConfig;
 use solmm_core::dex::pumpfun::PumpFunAdapter;
 use solmm_core::dex::raydium::RaydiumAdapter;
+use solmm_core::dex::phoenix::adapter::PhoenixAdapter;
+use solmm_core::dex::orca::adapter::OrcaAdapter;
+// use solmm_core::dex::traits::DexAsync; // Removed
 // use solmm_core::dex::traits::DexAsync; // Removed
 // use solmm_core::dex::types::{SlippageBps, SwapParams, TokenAmount}; // consolidated below
 use solmm_core::execution::coordinator::MultiBundleCoordinator;
@@ -191,7 +194,9 @@ async fn handle_balance(config: AppConfig, dir_override: Option<String>) -> Resu
 fn init_dex_manager(rpc_client: Arc<RpcClient>) -> DexManager {
     let mut manager = DexManager::new();
     manager.register_adapter(DexType::Pumpfun, Box::new(PumpFunAdapter::new(rpc_client.clone())));
-    manager.register_adapter(DexType::Raydium, Box::new(RaydiumAdapter::new(rpc_client)));
+    manager.register_adapter(DexType::Raydium, Box::new(RaydiumAdapter::new(rpc_client.clone())));
+    manager.register_adapter(DexType::Phoenix, Box::new(PhoenixAdapter::new(rpc_client.clone())));
+    manager.register_adapter(DexType::Orca, Box::new(OrcaAdapter::new(rpc_client)));
     manager
 }
 
@@ -199,6 +204,8 @@ fn parse_dex_type(dex_name: &str) -> Result<DexType> {
     match dex_name.to_lowercase().as_str() {
         "pumpfun" | "pump.fun" => Ok(DexType::Pumpfun),
         "raydium" | "ray" => Ok(DexType::Raydium),
+        "phoenix" => Ok(DexType::Phoenix),
+        "orca" => Ok(DexType::Orca),
         _ => Err(anyhow!("Unsupported DEX: {}", dex_name)),
     }
 }
@@ -260,9 +267,26 @@ async fn handle_swap(
 
     let rpc_client = SolmmRpcClient::create(&config.rpc);
 
+    // 1. Load Wallets (Moved up for RiskManager)
+    let mut wallet_manager_inst = WalletManager::new();
+    wallet_manager_inst.load_from_directory(&config.wallet.keystore_path).await?;
+    let wallet_manager = Arc::new(wallet_manager_inst);
+    let wallets = wallet_manager.get_wallets();
+
+    if wallets.is_empty() {
+        return Err(anyhow!("No wallets available for swap"));
+    }
+
+    let primary_wallet = &wallets[0];
+
     // Audit Fix: Initialize Risk Subsystem
     let config_arc = Arc::new(config.clone());
-    let risk_manager = RiskManager::new(config_arc.clone()).await;
+    // Audit Fix: Pass RPC and Wallet components for Pre-Trade Checks
+    let risk_manager = RiskManager::new(
+        config_arc.clone(),
+        rpc_client.clone(),
+        wallet_manager.clone() // Now valid
+    ).await;
     let circuit_breaker = CircuitBreaker::new(config.risk.consecutive_failure_limit);
 
     // Audit Fix: Pre-Trade Risk Checks (Atomic)
@@ -275,17 +299,7 @@ async fn handle_swap(
     risk_manager.check_and_reserve(input_mint, amount_sol, amount).await?;
     info!("Risk checks passed and position reserved for {} SOL trade", amount_sol);
 
-    // 1. Load Wallets
-    let mut wallet_manager_inst = WalletManager::new();
-    wallet_manager_inst.load_from_directory(&config.wallet.keystore_path).await?;
-    let wallet_manager = Arc::new(wallet_manager_inst);
-    let wallets = wallet_manager.get_wallets();
 
-    if wallets.is_empty() {
-        return Err(anyhow!("No wallets available for swap"));
-    }
-
-    let primary_wallet = &wallets[0];
 
     // 2. Init DEX Manager
     let manager = init_dex_manager(rpc_client.clone());
@@ -346,7 +360,8 @@ async fn handle_swap(
         config.execution.clone(),
         Arc::new(jito_client),
         reconciler,
-        wallet_manager.clone()
+        wallet_manager.clone(),
+        rpc_client.clone()
     );
 
     let current_slot = rpc_client.get_slot().await?;
@@ -417,7 +432,7 @@ async fn handle_bundle_buy(config: AppConfig, mint: String, amount_sol: f64) -> 
 
     let jito_client = JitoClient::new(config.execution.jito_url.clone());
     let reconciler = ExecutionReconciler::new(ReconciliationStrategy::Rebalance, config.execution.slot_tolerance.0);
-    let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler, wallet_manager.clone());
+    let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler, wallet_manager.clone(), rpc_client.clone().into());
     let dex_manager = init_dex_manager(rpc_client.clone());
 
     let trading_service = TradingService::new(
@@ -456,7 +471,7 @@ async fn handle_automate(config: AppConfig, _dex: String, mint: String, threshol
 
     let jito_client = JitoClient::new(config.execution.jito_url.clone());
     let reconciler = ExecutionReconciler::new(ReconciliationStrategy::Rebalance, config.execution.slot_tolerance.0);
-    let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler, wallet_manager.clone());
+    let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler, wallet_manager.clone(), rpc_client.clone().into());
     let dex_manager = init_dex_manager(rpc_client.clone());
 
     let trading_service = TradingService::new(
