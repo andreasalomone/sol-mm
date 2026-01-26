@@ -10,3 +10,4 @@ pub mod signals;
 pub mod risk;
 pub mod telemetry;
 pub mod trading;
+pub mod state;

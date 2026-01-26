@@ -39,6 +39,9 @@ yellowstone-grpc-proto = { workspace = true }
 tonic = { workspace = true }
 prost = { workspace = true }
 tokio-stream = { workspace = true }
+rayon = "1.11.0"
+dashmap = "6.1.0"
+solana-program = "1.18"
 
 [dev-dependencies]
 tempfile = { workspace = true }

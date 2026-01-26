@@ -32,6 +32,7 @@ pub struct PumpFunState {
     pub _padding: [u8; 7],
 }
 
+#[derive(Clone)]
 pub struct PumpFunAdapter {
     rpc_client: Arc<RpcClient>,
     state: Arc<RwLock<Option<PumpFunState>>>,
@@ -57,6 +58,14 @@ impl PumpFunAdapter {
                  }
              }
         }
+    }
+    pub fn get_swap_accounts(&self, params: &SwapParams) -> Result<tinyvec::TinyVec<[AccountMeta; 8]>> {
+        let mut accounts = tinyvec::TinyVec::new();
+        accounts.push(AccountMeta::new(params.user, true));
+        accounts.push(AccountMeta::new(params.input_mint, false));
+        accounts.push(AccountMeta::new(params.output_mint, false));
+        accounts.push(AccountMeta::new_readonly(system_program::id(), false));
+        Ok(accounts)
     }
 }
 
@@ -136,16 +145,12 @@ impl DexAdapter for PumpFunAdapter {
             fee_bps: 100, // Pumpfun usually 1%
         })
     }
-
     fn get_swap_accounts(&self, params: &SwapParams) -> Result<tinyvec::TinyVec<[AccountMeta; 8]>> {
-        let mut accounts = tinyvec::TinyVec::new();
-        accounts.push(AccountMeta::new(params.user, true));
-        accounts.push(AccountMeta::new(params.input_mint, false));
-        accounts.push(AccountMeta::new(params.output_mint, false));
-        accounts.push(AccountMeta::new_readonly(system_program::id(), false));
-        Ok(accounts)
+        self.get_swap_accounts(params)
     }
 }
+
+
 
 #[cfg(test)]
 mod tests {

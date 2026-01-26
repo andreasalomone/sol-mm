@@ -1,4 +1,4 @@
-use crate::execution::types::{JitoBundle, JitoPacket};
+use crate::execution::types::{JitoBundle, JitoPacket, JITO_DONT_FRONT};
 use crate::execution::jito::JitoClient;
 use crate::execution::reconciliation::ExecutionReconciler;
 use crate::config::ExecutionConfig;
@@ -13,6 +13,7 @@ use solana_sdk::system_instruction;
 use solana_sdk::signer::Signer;
 use std::str::FromStr;
 use solana_client::nonblocking::rpc_client::RpcClient;
+use solana_sdk::instruction::AccountMeta;
 
 pub struct MultiBundleCoordinator {
     config: ExecutionConfig,
@@ -163,9 +164,11 @@ impl MultiBundleCoordinator {
         let mut bundle_ids = Vec::new();
         let mut last_error = None;
 
-        // Rule: Jito bundles max 5 packets. with 1 tip tx, max 4 trades.
-        let chunks: Vec<_> = packets.chunks(4).map(|c| c.to_vec()).collect();
-        info!("Coordinator: Submitting {} transactions in {} bundles targeting slot {}", packets.len(), chunks.len(), target_slot);
+        // Rule: Jito bundles max 5 packets.
+        // With Frontrunning Protection: [ProtectionTx, Trade1, Trade2, Trade3, TipTx]
+        // Max 3 trades per bundle.
+        let chunks: Vec<_> = packets.chunks(3).map(|c| c.to_vec()).collect();
+        info!("Coordinator: Submitting {} transactions in {} bundles with Jito Protection", packets.len(), chunks.len());
 
         let mut handles = vec![];
 
@@ -208,10 +211,30 @@ impl MultiBundleCoordinator {
                     Err(e) => return Err(anyhow!("Failed to create tip tx: {}", e)),
                 };
 
-                let tip_packet = JitoPacket::new(tip_tx)?;
-                packets_in_bundle.push(tip_packet);
+                // Create Protection Transaction (JitoDontFront)
+                let protection_ix = system_instruction::transfer(&payer_key, &payer_key, 0);
+                let mut instruction = protection_ix;
+                instruction.accounts.push(AccountMeta::new_readonly(Pubkey::from_str(JITO_DONT_FRONT).unwrap(), false));
 
-                let bundle = JitoBundle::new(packets_in_bundle).map_err(|e| anyhow::anyhow!("Bundle creation failed: {}", e))?;
+                let payer_kp = wallet_manager.get_keypair(&payer_key)
+                    .ok_or_else(|| anyhow!("Payer keypair not found"))?;
+
+                let protection_tx = Transaction::new_signed_with_payer(
+                    &[instruction],
+                    Some(&payer_key),
+                    &[payer_kp],
+                    blockhash
+                );
+                let protection_packet = JitoPacket::new(protection_tx)?;
+
+                let mut bundle_packets = Vec::with_capacity(5);
+                bundle_packets.push(protection_packet);
+                bundle_packets.extend(packets_in_bundle);
+
+                let tip_packet = JitoPacket::new(tip_tx)?;
+                bundle_packets.push(tip_packet);
+
+                let bundle = JitoBundle::new(bundle_packets).map_err(|e| anyhow::anyhow!("Bundle creation failed: {}", e))?;
                 jito_client.send_bundle_with_slot_target(&bundle, target_slot).await
                      .map_err(|e| anyhow::anyhow!(e))
             });

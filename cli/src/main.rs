@@ -11,6 +11,8 @@ use solmm_core::dex::pumpfun::PumpFunAdapter;
 use solmm_core::dex::raydium::RaydiumAdapter;
 use solmm_core::dex::phoenix::adapter::PhoenixAdapter;
 use solmm_core::dex::orca::adapter::OrcaAdapter;
+use solmm_core::dex::router::RouterAdapter;
+use std::sync::Arc;
 // use solmm_core::dex::traits::DexAsync; // Removed
 // use solmm_core::dex::traits::DexAsync; // Removed
 // use solmm_core::dex::types::{SlippageBps, SwapParams, TokenAmount}; // consolidated below
@@ -23,7 +25,6 @@ use solmm_core::wallet::manager::WalletManager;
 use solmm_core::risk::manager::RiskManager;
 use solmm_core::risk::circuit_breaker::CircuitBreaker;
 use std::str::FromStr;
-use std::sync::Arc;
 use solmm_core::execution::jito::SendBundleError;
 use solmm_core::constants::tokens;
 use solana_client::nonblocking::rpc_client::RpcClient;
@@ -31,6 +32,7 @@ use solmm_core::dex::types::SwapParams;
 use solmm_core::signals::engine::SignalEngine;
 use solmm_core::trading::service::TradingService;
 use solmm_core::dex::manager::{DexManager, DexType};
+use solmm_core::state::account_cache::AccountCache;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -193,10 +195,18 @@ async fn handle_balance(config: AppConfig, dir_override: Option<String>) -> Resu
 // Helper to init manager
 fn init_dex_manager(rpc_client: Arc<RpcClient>) -> DexManager {
     let mut manager = DexManager::new();
-    manager.register_adapter(DexType::Pumpfun, Box::new(PumpFunAdapter::new(rpc_client.clone())));
+
+    let pumpfun_adapter = Arc::new(PumpFunAdapter::new(rpc_client.clone()));
+
+    manager.register_adapter(DexType::Pumpfun, Box::new((*pumpfun_adapter).clone())); // Clone the struct
     manager.register_adapter(DexType::Raydium, Box::new(RaydiumAdapter::new(rpc_client.clone())));
     manager.register_adapter(DexType::Phoenix, Box::new(PhoenixAdapter::new(rpc_client.clone())));
     manager.register_adapter(DexType::Orca, Box::new(OrcaAdapter::new(rpc_client)));
+
+    // Register Router Adapter (Placeholder Program ID)
+    let router_program_id = "11111111111111111111111111111111"; // Replace after deployment
+    manager.register_adapter(DexType::Router, Box::new(RouterAdapter::new(router_program_id, pumpfun_adapter)));
+
     manager
 }
 
@@ -206,6 +216,7 @@ fn parse_dex_type(dex_name: &str) -> Result<DexType> {
         "raydium" | "ray" => Ok(DexType::Raydium),
         "phoenix" => Ok(DexType::Phoenix),
         "orca" => Ok(DexType::Orca),
+        "router" => Ok(DexType::Router),
         _ => Err(anyhow!("Unsupported DEX: {}", dex_name)),
     }
 }
@@ -434,6 +445,7 @@ async fn handle_bundle_buy(config: AppConfig, mint: String, amount_sol: f64) -> 
     let reconciler = ExecutionReconciler::new(ReconciliationStrategy::Rebalance, config.execution.slot_tolerance.0);
     let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler, wallet_manager.clone(), rpc_client.clone().into());
     let dex_manager = init_dex_manager(rpc_client.clone());
+    let account_cache = Arc::new(AccountCache::new());
 
     let trading_service = TradingService::new(
         Arc::new(SignalEngine::new(1.0)),
@@ -442,6 +454,7 @@ async fn handle_bundle_buy(config: AppConfig, mint: String, amount_sol: f64) -> 
         Arc::new(dex_manager),
         rpc_client.clone(),
         10.0,
+        account_cache,
     );
 
     trading_service.execute_mass_buy(mint_pubkey, amount_sol).await?;
@@ -473,6 +486,7 @@ async fn handle_automate(config: AppConfig, _dex: String, mint: String, threshol
     let reconciler = ExecutionReconciler::new(ReconciliationStrategy::Rebalance, config.execution.slot_tolerance.0);
     let coordinator = MultiBundleCoordinator::new(config.execution.clone(), Arc::new(jito_client), reconciler, wallet_manager.clone(), rpc_client.clone().into());
     let dex_manager = init_dex_manager(rpc_client.clone());
+    let account_cache = Arc::new(AccountCache::new());
 
     let trading_service = TradingService::new(
         signal_engine.clone(),
@@ -481,6 +495,7 @@ async fn handle_automate(config: AppConfig, _dex: String, mint: String, threshol
         Arc::new(dex_manager),
         rpc_client.clone(),
         sell_percent,
+        account_cache,
     );
 
     println!("Starting Automation Engine...");

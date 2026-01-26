@@ -1,4 +1,5 @@
 use crate::signals::engine::{Signal, SignalEngine};
+use crate::state::account_cache::AccountCache;
 use crate::execution::coordinator::MultiBundleCoordinator;
 use crate::execution::types::JitoPacket;
 use crate::wallet::manager::WalletManager;
@@ -15,6 +16,7 @@ use anyhow::{Result, anyhow};
 use std::collections::HashSet;
 use tokio::sync::RwLock;
 use futures::stream::{self, StreamExt};
+use rayon::prelude::*;
 
 pub struct TradingService {
     signal_engine: Arc<SignalEngine>,
@@ -24,6 +26,7 @@ pub struct TradingService {
     rpc_client: Arc<RpcClient>,
     sell_percent: f64,
     active_sells: Arc<RwLock<HashSet<Pubkey>>>,
+    account_cache: Arc<AccountCache>,
 }
 
 impl TradingService {
@@ -34,6 +37,7 @@ impl TradingService {
         dex_manager: Arc<DexManager>,
         rpc_client: Arc<RpcClient>,
         sell_percent: f64,
+        account_cache: Arc<AccountCache>,
     ) -> Self {
         Self {
             signal_engine,
@@ -43,6 +47,7 @@ impl TradingService {
             rpc_client,
             sell_percent,
             active_sells: Arc::new(RwLock::new(HashSet::new())),
+            account_cache,
         }
     }
 
@@ -84,30 +89,53 @@ impl TradingService {
         let wallets = self.wallet_manager.get_wallets();
         info!("Gathering balances for {} wallets for mass sell...", wallets.len());
 
-        // 2. Parallel Balance Gathering (Audit Fix: Performance)
-        let balance_results: Vec<_> = stream::iter(wallets.iter()) // Iterate over references
-            .map(|wallet| {
-                let rpc = self.rpc_client.clone();
-                let user = wallet.pubkey();
-                async move {
-                    let ata = spl_associated_token_account::get_associated_token_address(&user, &mint);
-                    match rpc.get_token_account_balance(&ata).await {
-                        Ok(b) => Some((user, b.amount.parse::<u64>().unwrap_or(0))),
-                        Err(_) => None,
+        let mut balance_results = Vec::new();
+        let mut missing_wallets = Vec::new();
+
+        // 2a. Check Cache First (Microsecond Latency)
+        for wallet in wallets {
+            let user = wallet.pubkey();
+            let ata = spl_associated_token_account::get_associated_token_address(&user, &mint);
+            if let Some(bal) = self.account_cache.get_token_balance(&ata) {
+                balance_results.push((user, bal));
+            } else {
+                missing_wallets.push(wallet);
+            }
+        }
+
+        // 2b. Fallback to RPC for missing (Parallel)
+        if !missing_wallets.is_empty() {
+            info!("Cache miss for {} wallets. Fetching via RPC...", missing_wallets.len());
+            let rpc_results: Vec<_> = stream::iter(missing_wallets.iter()) // Iterate over references
+                .map(|wallet| {
+                    let rpc = self.rpc_client.clone();
+                    let user = wallet.pubkey();
+                    async move {
+                        let ata = spl_associated_token_account::get_associated_token_address(&user, &mint);
+                        match rpc.get_token_account_balance(&ata).await {
+                            Ok(b) => Some((user, b.amount.parse::<u64>().unwrap_or(0))),
+                            Err(_) => None,
+                        }
                     }
-                }
-            })
-            .buffer_unordered(10) // Concurrent limit for RPC calls
-            .collect()
-            .await;
+                })
+                .buffer_unordered(10) // Concurrent limit for RPC calls
+                .collect()
+                .await;
+
+            for r in rpc_results.iter().flatten() {
+                balance_results.push(*r);
+            }
+        }
 
         let mut packets = Vec::new();
         let recent_blockhash = self.rpc_client.get_latest_blockhash().await?;
 
+        // Pre-build messages to allow parallel signing
+        let mut messages = Vec::with_capacity(wallets.len());
+
         for wallet in wallets {
             let user = wallet.pubkey();
             let balance = balance_results.iter()
-                .flatten()
                 .find(|(u, _)| *u == user)
                 .map(|(_, b)| *b)
                 .unwrap_or(0);
@@ -125,12 +153,32 @@ impl TradingService {
                 pool: None,
             };
 
-            let ix = self.dex_manager.build_swap(DexType::Pumpfun, &params).await?;
+            let ix = match self.dex_manager.build_swap(DexType::Pumpfun, &params).await {
+                Ok(ix) => ix,
+                Err(e) => {
+                    warn!("Failed to build swap for {}: {}", user, e);
+                    continue;
+                }
+            };
             let message = solana_sdk::message::Message::new(&[ix], Some(&user));
-            let mut tx = Transaction::new_unsigned(message);
-            tx.sign(&[wallet], recent_blockhash);
+            messages.push((wallet, message));
+        }
 
-            packets.push(JitoPacket::new(tx).map_err(|e| anyhow!("Serialize failed: {}", e))?);
+        // Parallel Signing using Rayon
+        // Mapping Result inside par_iter to handle signing errors gracefully or fail batch
+        let signed_txs: Vec<Result<Transaction>> = messages.par_iter()
+            .map(|(wallet, message)| {
+                let mut tx = Transaction::new_unsigned(message.clone());
+                tx.sign(&[*wallet], recent_blockhash);
+                Ok(tx)
+            })
+            .collect();
+
+        for res in signed_txs {
+            match res {
+                Ok(tx) => packets.push(JitoPacket::new(tx).map_err(|e| anyhow!("Serialize failed: {}", e))?),
+                Err(e) => error!("Skipping packet due to sign error: {}", e),
+            }
         }
 
         if !packets.is_empty() {
@@ -159,6 +207,8 @@ impl TradingService {
         let lamports_per_wallet = (amount_sol * 1_000_000_000.0 / wallets.len() as f64) as u64;
         let recent_blockhash = self.rpc_client.get_latest_blockhash().await?;
 
+        let mut messages = Vec::with_capacity(wallets.len());
+
         for wallet in wallets {
             let user = wallet.pubkey();
             let params = SwapParams {
@@ -171,12 +221,30 @@ impl TradingService {
                 pool: None,
             };
 
-            let ix = self.dex_manager.build_swap(DexType::Pumpfun, &params).await?;
+            let ix = match self.dex_manager.build_swap(DexType::Pumpfun, &params).await {
+                 Ok(ix) => ix,
+                 Err(e) => {
+                     warn!("Failed to build buy swap for {}: {}", user, e);
+                     continue;
+                 }
+            };
             let message = solana_sdk::message::Message::new(&[ix], Some(&user));
-            let mut tx = Transaction::new_unsigned(message);
-            tx.sign(&[wallet], recent_blockhash);
+            messages.push((wallet, message));
+        }
 
-            packets.push(JitoPacket::new(tx).map_err(|e| anyhow!("Serialize failed: {}", e))?);
+        let signed_txs: Vec<Result<Transaction>> = messages.par_iter()
+            .map(|(wallet, message)| {
+                let mut tx = Transaction::new_unsigned(message.clone());
+                tx.sign(&[*wallet], recent_blockhash);
+                Ok(tx)
+            })
+            .collect();
+
+        for res in signed_txs {
+             match res {
+                Ok(tx) => packets.push(JitoPacket::new(tx).map_err(|e| anyhow!("Serialize failed: {}", e))?),
+                Err(e) => error!("Skipping packet due to sign error: {}", e),
+            }
         }
 
         let current_slot = self.rpc_client.get_slot().await?;

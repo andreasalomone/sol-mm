@@ -2,7 +2,8 @@
 resolver = "3"
 members = [
     "core",
-    "cli"
+    "cli",
+    "program"
 ]
 
 [workspace.dependencies]

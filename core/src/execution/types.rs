@@ -1,6 +1,10 @@
 use serde::Serialize;
 use solana_sdk::transaction::Transaction;
 use bs58;
+use solana_sdk::pubkey::Pubkey;
+use std::str::FromStr;
+
+pub const JITO_DONT_FRONT: &str = "jitodontfront11111111111111111111111111111";
 
 /// Rule 2: Newtype Pattern for Jito Types
 #[derive(Debug, Clone)]
