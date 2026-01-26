@@ -39,7 +39,7 @@ yellowstone-grpc-proto = { workspace = true }
 tonic = { workspace = true }
 prost = { workspace = true }
 tokio-stream = { workspace = true }
-rayon = "1.11.0"
+rayon = "1.10.0"
 dashmap = "6.1.0"
 solana-program = "1.18"
 

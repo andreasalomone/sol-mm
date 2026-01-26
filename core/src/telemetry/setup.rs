@@ -15,12 +15,12 @@ pub fn init_telemetry() -> Result<()> {
         .with_line_number(false);
 
     // Redirect all `log` events to `tracing`
-    tracing_log::LogTracer::init()?;
+    let _ = tracing_log::LogTracer::init();
 
-    tracing_subscriber::registry()
+    let _ = tracing_subscriber::registry()
         .with(env_filter)
         .with(fmt_layer)
-        .try_init()?;
+        .try_init();
 
     Ok(())
 }

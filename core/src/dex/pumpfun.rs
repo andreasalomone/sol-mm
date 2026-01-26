@@ -60,11 +60,49 @@ impl PumpFunAdapter {
         }
     }
     pub fn get_swap_accounts(&self, params: &SwapParams) -> Result<tinyvec::TinyVec<[AccountMeta; 8]>> {
+        use spl_associated_token_account::get_associated_token_address;
+
+        let program_id = self.program_id();
+        let mint = if params.input_mint.to_string() == "So11111111111111111111111111111111111111112" {
+            params.output_mint
+        } else {
+            params.input_mint
+        };
+
+        // 1. Derive Bonding Curve PDA
+        let (bonding_curve, _) = Pubkey::find_program_address(&[b"bonding-curve", mint.as_ref()], &program_id);
+
+        // 2. Derive Associated Bonding Curve (ATA of BC for the Mint)
+        let associated_bonding_curve = get_associated_token_address(&bonding_curve, &mint);
+
+        // 3. Constants
+        let global = Pubkey::from_str("4wTV1YmiEkRvAtNtsSGPtUrqryQMe5fcyTorjwodCbx9").unwrap();
+        let fee_recipient = Pubkey::from_str("CebN5WGQ4jvEPvsVU4EoHEPGzquyBiy4uTuGQKUDEWR").unwrap();
+        let event_authority = Pubkey::from_str("Ce6TQqeHC9p8KetsN6JsjHK7UTZk7nasjjnr7XxXp9F1").unwrap();
+        let rent = solana_sdk::sysvar::rent::id();
+        let token_program = spl_token::id();
+
+        // 4. Resolve ATA for User
+        let user_token_account = get_associated_token_address(&params.user, &mint);
+
         let mut accounts = tinyvec::TinyVec::new();
+
+        // PumpFun Buy Expects:
+        // [Global, FeeRecipient, Mint, BondingCurve, AssociatedBondingCurve, AssociatedUser, User, System, Token, Rent, EventAuth, Program]
+
+        accounts.push(AccountMeta::new_readonly(global, false));
+        accounts.push(AccountMeta::new(fee_recipient, false));
+        accounts.push(AccountMeta::new_readonly(mint, false));
+        accounts.push(AccountMeta::new(bonding_curve, false));
+        accounts.push(AccountMeta::new(associated_bonding_curve, false));
+        accounts.push(AccountMeta::new(user_token_account, false));
         accounts.push(AccountMeta::new(params.user, true));
-        accounts.push(AccountMeta::new(params.input_mint, false));
-        accounts.push(AccountMeta::new(params.output_mint, false));
         accounts.push(AccountMeta::new_readonly(system_program::id(), false));
+        accounts.push(AccountMeta::new_readonly(token_program, false));
+        accounts.push(AccountMeta::new_readonly(rent, false));
+        accounts.push(AccountMeta::new_readonly(event_authority, false));
+        accounts.push(AccountMeta::new_readonly(program_id, false));
+
         Ok(accounts)
     }
 }

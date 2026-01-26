@@ -4,11 +4,14 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[workspace]
+# This isolates the program from the main sol-mm workspace during SBF build
+
 [lib]
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
-solana-program = "1.18"
-spl-token = "4.0"
-thiserror = "1.0"
-borsh = "0.10"
+solana-program = "=1.18.9"
+spl-token = "=3.5.0"
+thiserror = "=1.0.60"
+borsh = "=0.10.3"
