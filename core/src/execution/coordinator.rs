@@ -235,8 +235,22 @@ impl MultiBundleCoordinator {
                 bundle_packets.push(tip_packet);
 
                 let bundle = JitoBundle::new(bundle_packets).map_err(|e| anyhow::anyhow!("Bundle creation failed: {}", e))?;
-                jito_client.send_bundle_with_slot_target(&bundle, target_slot).await
-                     .map_err(|e| anyhow::anyhow!(e))
+
+                // Retry Logic
+                let mut attempts = 0;
+                loop {
+                    attempts += 1;
+                    match jito_client.send_bundle_with_slot_target(&bundle, target_slot).await {
+                        Ok(id) => return Ok(id),
+                        Err(e) => {
+                             if attempts >= 3 {
+                                 return Err(anyhow::anyhow!("Failed after 3 attempts: {}", e));
+                             }
+                             // Exponential backoff: 50ms, 100ms, ...
+                             tokio::time::sleep(tokio::time::Duration::from_millis(50 * 2u64.pow(attempts - 1))).await;
+                        }
+                    }
+                }
             });
 
             handles.push(handle);

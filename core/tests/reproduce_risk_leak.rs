@@ -15,9 +15,12 @@ async fn test_risk_reservation_leaks_on_failure() {
     // Set limit to exactly 1.0 SOL for this test
     config.risk.max_position_size_sol = 1.0;
     // Ensure daily loss limit is high enough to not interfere
+    // Ensure daily loss limit is high enough to not interfere
     config.risk.max_daily_loss_sol = 100.0;
 
-    let risk_manager = RiskManager::new(Arc::new(config)).await;
+    let rpc_client = Arc::new(solana_client::nonblocking::rpc_client::RpcClient::new("http://localhost:8899".to_string()));
+    let wallet_manager = Arc::new(solmm_core::wallet::manager::WalletManager::new());
+    let risk_manager = RiskManager::new(Arc::new(config), rpc_client, wallet_manager).await;
     let mint = Pubkey::new_unique();
 
     // 2. Attempt Trade #1 (Reserves 1.0 SOL)

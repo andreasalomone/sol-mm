@@ -29,6 +29,7 @@ spl-associated-token-account = "2.2"
 
 pyth-sdk-solana = "0.10"
 borsh = "0.10"
+pumpswap-sdk = "1.0.2"
 
 
 solana-account-decoder = "1.18"

@@ -1,7 +1,7 @@
 use crate::dex::adapter::DexAdapter;
 use crate::dex::types::{SwapParams, SwapSimulation, PoolState};
 use crate::dex::error::DexError;
-use crate::constants::programs;
+use crate::constants::{programs, tokens};
 use solana_client::nonblocking::rpc_client::RpcClient;
 use solana_sdk::{
     instruction::{Instruction, AccountMeta},
@@ -14,6 +14,15 @@ use tokio::sync::RwLock;
 use std::str::FromStr;
 use bytemuck::{Pod, Zeroable};
 use anyhow::Result;
+use solana_sdk::pubkey;
+
+mod constants {
+    use super::*;
+    pub const GLOBAL: Pubkey = pubkey!("4wTV1YmiEkRvAtNtsSGPtUrqryQMe5fcyTorjwodCbx9");
+    pub const FEE_RECIPIENT: Pubkey = pubkey!("CebN5WGQ4jvEPvsVU4EoHEPGzquyBiy4uTuGQKUDEWR");
+    pub const EVENT_AUTHORITY: Pubkey = pubkey!("Ce6TQqeHC9p8KetsN6JsjHK7UTZk7nasjjnr7XxXp9F1");
+    pub const FEE_BPS: u64 = 100; // 1%
+}
 
 // -----------------------------------------------------------------------------
 // Pump.fun State Layout
@@ -63,7 +72,7 @@ impl PumpFunAdapter {
         use spl_associated_token_account::get_associated_token_address;
 
         let program_id = self.program_id();
-        let mint = if params.input_mint.to_string() == "So11111111111111111111111111111111111111112" {
+        let mint = if params.input_mint == tokens::WSOL {
             params.output_mint
         } else {
             params.input_mint
@@ -76,9 +85,9 @@ impl PumpFunAdapter {
         let associated_bonding_curve = get_associated_token_address(&bonding_curve, &mint);
 
         // 3. Constants
-        let global = Pubkey::from_str("4wTV1YmiEkRvAtNtsSGPtUrqryQMe5fcyTorjwodCbx9").unwrap();
-        let fee_recipient = Pubkey::from_str("CebN5WGQ4jvEPvsVU4EoHEPGzquyBiy4uTuGQKUDEWR").unwrap();
-        let event_authority = Pubkey::from_str("Ce6TQqeHC9p8KetsN6JsjHK7UTZk7nasjjnr7XxXp9F1").unwrap();
+        let global = constants::GLOBAL;
+        let fee_recipient = constants::FEE_RECIPIENT;
+        let event_authority = constants::EVENT_AUTHORITY;
         let rent = solana_sdk::sysvar::rent::id();
         let token_program = spl_token::id();
 
@@ -110,7 +119,7 @@ impl PumpFunAdapter {
 #[async_trait]
 impl DexAdapter for PumpFunAdapter {
     fn program_id(&self) -> Pubkey {
-        Pubkey::from_str(programs::PUMPFUN).unwrap_or_default()
+        programs::PUMPFUN
     }
 
     async fn build_swap_instruction(&self, params: &SwapParams) -> Result<Instruction> {
@@ -166,7 +175,7 @@ impl DexAdapter for PumpFunAdapter {
         Ok(SwapSimulation {
             expected_output: amount_out,
             price_impact_bps: impact_bps,
-            fee: params.amount_in / 100, // 1% fee mock
+            fee: params.amount_in * constants::FEE_BPS / 10000,
         })
     }
 
@@ -218,6 +227,7 @@ mod tests {
             slippage_bps: 50,
             user: Pubkey::new_unique(),
             pool: None,
+            oracle: None,
         };
 
         let sim = adapter.simulate_swap(&params).await.unwrap();

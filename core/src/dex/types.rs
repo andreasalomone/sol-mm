@@ -32,6 +32,7 @@ pub struct SwapParams {
     pub user: Pubkey,
     // Optional pool address if known (optimization)
     pub pool: Option<Pubkey>,
+    pub oracle: Option<Pubkey>,
 }
 
 impl SlippageBps {

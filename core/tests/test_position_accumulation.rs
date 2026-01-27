@@ -29,7 +29,9 @@ async fn test_position_should_accumulate_not_overwrite() {
 
     // Override max position to 15 SOL for this test
     // In production test, we'd use a test config builder
-    let risk_manager = RiskManager::new(Arc::new(config)).await;
+    let rpc_client = Arc::new(solana_client::nonblocking::rpc_client::RpcClient::new("http://localhost:8899".to_string()));
+    let wallet_manager = Arc::new(solmm_core::wallet::manager::WalletManager::new());
+    let risk_manager = RiskManager::new(Arc::new(config), rpc_client, wallet_manager).await;
 
     let token_a = Pubkey::new_unique();
 
@@ -87,7 +89,9 @@ async fn test_position_should_accumulate_not_overwrite() {
 #[tokio::test]
 async fn test_position_accumulation_after_fix() {
     let config = AppConfig::load().expect("Failed to load config");
-    let risk_manager = RiskManager::new(Arc::new(config)).await;
+    let rpc_client = Arc::new(solana_client::nonblocking::rpc_client::RpcClient::new("http://localhost:8899".to_string()));
+    let wallet_manager = Arc::new(solmm_core::wallet::manager::WalletManager::new());
+    let risk_manager = RiskManager::new(Arc::new(config), rpc_client, wallet_manager).await;
 
     let token = Pubkey::new_unique();
 

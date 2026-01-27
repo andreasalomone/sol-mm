@@ -20,7 +20,9 @@ async fn test_risk_manager_blocks_runtime() {
     // Note: AppConfig::default() might not exist, need to check.
     // If it doesn't, we'll need to construct it. But let's try assuming it works or the test environment has config.
 
-    let manager = Arc::new(RiskManager::new(config).await);
+    let rpc_client = Arc::new(solana_client::nonblocking::rpc_client::RpcClient::new("http://localhost:8899".to_string()));
+    let wallet_manager = Arc::new(solmm_core::wallet::manager::WalletManager::new());
+    let manager = Arc::new(RiskManager::new(config, rpc_client, wallet_manager).await);
     let mint = Pubkey::new_unique();
 
     // 2. Spawn a Heartbeat Monitor

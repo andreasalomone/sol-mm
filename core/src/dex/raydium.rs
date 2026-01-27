@@ -74,7 +74,7 @@ impl RaydiumAdapter {
 #[async_trait]
 impl DexAdapter for RaydiumAdapter {
     fn program_id(&self) -> Pubkey {
-        Pubkey::from_str(programs::RAYDIUM_V4).unwrap_or_default()
+        programs::RAYDIUM_V4
     }
 
     async fn build_swap_instruction(&self, params: &SwapParams) -> Result<Instruction> {

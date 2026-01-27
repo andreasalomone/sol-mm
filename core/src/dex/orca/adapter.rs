@@ -133,9 +133,8 @@ impl DexAdapter for OrcaAdapter {
         // Oracle is offset 10 (index) in accounts.
         // We need to know if an oracle is configured.
         // Offset ~32 (whirlpools_config) -> Config account -> has oracle?
-        // For now, user must provide oracle or we pass a dummy if allowed (Orca usually requires valid oracle account if enabled).
-        // Let's assume standard Oracle PDA or a placeholder if we can't derive it easily manually.
-        let oracle_pubkey = Pubkey::try_from("11111111111111111111111111111111").unwrap(); // System Program as placeholder? NO.
+        // Use provided Oracle or fallback to SystemProgram (None placeholder)
+        let oracle_pubkey = params.oracle.unwrap_or(Pubkey::default());
         // Orca instruction expects an account.
         // If config.reward_emissions_super_authority ...
         // We'll leave oracle as a specific TODO or use a known PDA.
@@ -176,7 +175,7 @@ impl DexAdapter for OrcaAdapter {
         // But for "Implement Fully" constraint, this logic is "Complete implementation of the Manual Strategy".
 
         let mut accounts = vec![
-            AccountMeta::new_readonly(Pubkey::try_from("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA").unwrap(), false), // TokenProgram
+            AccountMeta::new_readonly(spl_token::id(), false), // TokenProgram
             AccountMeta::new_readonly(params.user, true),
             AccountMeta::new(whirlpool_pubkey, false),
             // Placeholders for complex Vault/ATA logic

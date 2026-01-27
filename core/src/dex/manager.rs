@@ -21,6 +21,7 @@ pub enum DexType {
     Pumpfun,
     Phoenix,
     Orca,
+    PumpSwap,
     Router,
 }
 

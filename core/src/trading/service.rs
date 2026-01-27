@@ -1,4 +1,5 @@
 use crate::signals::engine::{Signal, SignalEngine};
+use crate::constants::tokens;
 use crate::state::account_cache::AccountCache;
 use crate::execution::coordinator::MultiBundleCoordinator;
 use crate::execution::types::JitoPacket;
@@ -145,12 +146,13 @@ impl TradingService {
 
             let params = SwapParams {
                 input_mint: mint,
-                output_mint: Pubkey::from_str("So11111111111111111111111111111111111111112").unwrap(),
+                output_mint: tokens::WSOL,
                 amount_in: amount_to_sell,
                 minimum_amount_out: 0,
                 slippage_bps: 1000,
                 user,
                 pool: None,
+                oracle: None,
             };
 
             let ix = match self.dex_manager.build_swap(DexType::Pumpfun, &params).await {
@@ -212,13 +214,14 @@ impl TradingService {
         for wallet in wallets {
             let user = wallet.pubkey();
             let params = SwapParams {
-                input_mint: Pubkey::from_str("So11111111111111111111111111111111111111112").unwrap(),
+                input_mint: tokens::WSOL,
                 output_mint: mint,
                 amount_in: lamports_per_wallet,
                 minimum_amount_out: 0,
                 slippage_bps: 500,
                 user,
                 pool: None,
+                oracle: None,
             };
 
             let ix = match self.dex_manager.build_swap(DexType::Pumpfun, &params).await {

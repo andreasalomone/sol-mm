@@ -11,7 +11,7 @@ use solmm_core::dex::pumpfun::PumpFunAdapter;
 use solmm_core::dex::raydium::RaydiumAdapter;
 use solmm_core::dex::phoenix::adapter::PhoenixAdapter;
 use solmm_core::dex::orca::adapter::OrcaAdapter;
-use solmm_core::dex::router::RouterAdapter;
+// use solmm_core::dex::router::RouterAdapter;
 use std::sync::Arc;
 // use solmm_core::dex::traits::DexAsync; // Removed
 // use solmm_core::dex::traits::DexAsync; // Removed
@@ -242,6 +242,7 @@ async fn handle_quote(
         slippage_bps: slippage,
         user: Pubkey::new_unique(), // Mock user for quote
         pool: None,
+        oracle: None,
     };
 
     info!("Fetching quote from {}...", dex);
@@ -325,6 +326,7 @@ async fn handle_swap(
         slippage_bps: config.dex.slippage_bps,
         user: primary_wallet.pubkey(),
         pool: None,
+        oracle: None,
     };
 
     // Simulate to get baseline for min_out
@@ -519,7 +521,7 @@ async fn calc_token_value_sol(mint: &Pubkey, amount: u64, decimals_opt: Option<u
     let decimals = match decimals_opt {
         Some(d) => d as u32,
         None => {
-            if mint.to_string() == tokens::WSOL {
+            if mint == &tokens::WSOL {
                 tokens::SOL_DECIMALS
             } else {
                 // Fetch from chain (Rule 1: KISS - no cache for MVP, safe but slower)

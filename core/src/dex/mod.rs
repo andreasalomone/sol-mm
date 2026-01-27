@@ -7,4 +7,5 @@ pub mod pumpfun;
 pub mod raydium;
 pub mod phoenix;
 pub mod orca;
+pub mod pumpswap;
 pub mod router;
